@@ -9,7 +9,6 @@ interface UrlFormProps {
   onAuditComplete: (result: AuditResponse) => void;
   onError: (message: string) => void;
 }
-
 const STORAGE_KEY = "recent_audit_urls";
 const MAX_HISTORY = 5;
 
