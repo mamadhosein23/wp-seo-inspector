@@ -116,7 +116,7 @@ export default function Home() {
                   />
                   <div className="space-y-1 text-start text-sm">
                     <p className="font-bold text-destructive">
-                      خطا در اجرای تحلیل
+                     باحال خطا در اجرای تحلیل
                     </p>
                     <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
                       {state.error}
