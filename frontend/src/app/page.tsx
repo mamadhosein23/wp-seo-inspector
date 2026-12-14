@@ -144,7 +144,7 @@ export default function Home() {
         {/* Introductory feature cards shown only in idle state */}
         {isIdle && (
           <section
-            aria-label="قابلیت‌های سامانه"
+            aria-label="قابلیت‌های سامانه‌های جالب"
             className="grid grid-cols-1 gap-4 border-t border-border/50 pt-10 md:grid-cols-3"
           >
             <article className="card-pro space-y-2 p-5 text-start">
