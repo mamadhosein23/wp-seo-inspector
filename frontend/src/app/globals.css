@@ -1,10 +1,8 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
 @layer base {
   :root {
-    /* OKLCH: L (Lightness), C (Chroma), H (Hue) */
     --background: oklch(0.99 0.002 241);
     --foreground: oklch(0.14 0.02 240);
     
