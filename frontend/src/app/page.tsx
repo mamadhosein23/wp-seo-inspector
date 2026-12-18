@@ -57,7 +57,7 @@ export default function Home() {
             </span>
           </h1>
           <p className="mx-auto max-w-2xl text-lg font-medium text-muted-foreground sm:text-xl">
-            تحلیل عمیق سئوی تکنیکال، ساختار داده و اسکیماهای استاندارد وردپرس
+            تحلیل خیلی عمیق سئوی تکنیکال، ساختار داده و اسکیماهای استاندارد وردپرس
           </p>
         </header>
         {/* Audit trigger form */}
