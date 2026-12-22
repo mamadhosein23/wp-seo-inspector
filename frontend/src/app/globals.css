@@ -7,7 +7,6 @@
     --foreground: oklch(0.14 0.02 240);
     
     --card: oklch(1 0 0 / 0.85);
-    --card-foreground: oklch(0.14 0.02 240);
     --card-border: oklch(0.92 0.01 240 / 0.8);
 
     --primary: oklch(0.55 0.22 255);
