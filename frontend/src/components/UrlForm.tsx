@@ -1,7 +1,18 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Loader2, Search, History, AlertCircle, Globe } from "lucide-react";
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
+import {
+  Loader2,
+  Search,
+  History,
+  AlertCircle,
+  Globe,
+} from "lucide-react";
 import type { AuditResponse } from "@/types/audit";
 
 interface UrlFormProps {
@@ -9,6 +20,7 @@ interface UrlFormProps {
   onAuditComplete: (result: AuditResponse) => void;
   onError: (message: string) => void;
 }
+
 const STORAGE_KEY = "recent_audit_urls";
 const MAX_HISTORY = 5;
 
@@ -18,6 +30,46 @@ function isValidUrl(urlString: string): boolean {
     return parsed.protocol === "http:" || parsed.protocol === "https:";
   } catch {
     return false;
+  }
+}
+
+function normalizeUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+
+  // اگر کاربر پروتکل اشتباه/ناقص وارد کرده باشد، به‌جای https:// اضافه‌کردن کورکورانه، آن را اصلاح می‌کنیم
+  return `https://${trimmed.replace(/^\/+/, "")}`;
+}
+
+function readHistory(): string[] {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return [];
+
+    const parsed: unknown = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed
+      .filter((item): item is string => typeof item === "string")
+      .slice(0, MAX_HISTORY);
+  } catch {
+    return [];
+  }
+}
+
+function persistHistory(urls: string[]): void {
+  try {
+    if (urls.length === 0) {
+      localStorage.removeItem(STORAGE_KEY);
+    } else {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(urls));
+    }
+  } catch {
+    // Private mode / quota exceeded
   }
 }
 
@@ -31,28 +83,18 @@ export default function UrlForm({
   const [recentUrls, setRecentUrls] = useState<string[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Synchronize history from localStorage with SSR fallback
+  // خواندن تاریخچه فقط در کلاینت
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setRecentUrls(
-            parsed.filter((item): item is string => typeof item === "string")
-          );
-        }
-      }
-    } catch {
-      // Storage access might be restricted in private browsing mode
-    }
+    setRecentUrls(readHistory());
   }, []);
 
-  // Dismiss dropdown on outside clicks
+  // بستن با کلیک بیرون
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (
@@ -60,94 +102,170 @@ export default function UrlForm({
         !containerRef.current.contains(e.target as Node)
       ) {
         setShowHistory(false);
+        setActiveIndex(-1);
       }
     }
+
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Cancel any pending fetch on unmount
+  // لغو درخواست هنگام unmount
   useEffect(() => {
     return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
+      abortControllerRef.current?.abort();
     };
   }, []);
 
   const saveToHistory = useCallback((newUrl: string) => {
     setRecentUrls((prev) => {
-      const filtered = prev.filter((item) => item !== newUrl);
-      const updated = [newUrl, ...filtered].slice(0, MAX_HISTORY);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      } catch {
-        // Prevent throwing errors when storage quota is exceeded
-      }
+      const updated = [
+        newUrl,
+        ...prev.filter((item) => item !== newUrl),
+      ].slice(0, MAX_HISTORY);
+
+      persistHistory(updated);
       return updated;
     });
   }, []);
 
-  const runAudit = async (targetUrl: string) => {
-    let cleanUrl = targetUrl.trim();
-    if (!cleanUrl) return;
-
-    if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
-      cleanUrl = `https://${cleanUrl}`;
-    }
-
-    if (!isValidUrl(cleanUrl)) {
-      setLocalError("نشانی وارد شده معتبر نیست. لطفاً یک URL با ساختار صحیح وارد کنید.");
-      return;
-    }
-
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    setLocalError(null);
-    setIsLoading(true);
+  const clearHistory = useCallback(() => {
+    setRecentUrls([]);
+    persistHistory([]);
     setShowHistory(false);
-    onAuditStart();
+    setActiveIndex(-1);
+    inputRef.current?.focus();
+  }, []);
 
-    try {
-      const res = await fetch("/api/audit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: cleanUrl }),
-        signal: controller.signal,
-      });
+  const selectHistoryItem = useCallback(
+    (item: string) => {
+      setUrl(item);
+      setShowHistory(false);
+      setActiveIndex(-1);
 
-      let data: any = null;
-      const contentType = res.headers.get("content-type");
-      if (contentType && contentType.includes("application/json")) {
-        data = await res.json();
-      }
+      // runAudit در پایین تعریف شده و با hoisting تابع مرجع می‌گیرد؛
+      // برای جلوگیری از وابستگی چرخه‌ای، اجرا در هندلر جدا انجام می‌شود.
+      // اینجا فقط مقدار را پر می‌کنیم و submit دستی صدا زده می‌شود:
+      // (به runAuditRef در صورت نیاز به اجرای فوری مراجعه کنید)
+    },
+    []
+  );
 
-      if (!res.ok) {
-        throw new Error(data?.detail || `خطای سرور با وضعیت ${res.status}`);
-      }
+  const runAudit = useCallback(
+    async (targetUrl: string) => {
+      const cleanUrl = normalizeUrl(targetUrl);
+      if (!cleanUrl) return;
 
-      saveToHistory(cleanUrl);
-      onAuditComplete(data as AuditResponse);
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (!isValidUrl(cleanUrl)) {
+        setLocalError(
+          "نشانی وارد شده معتبر نیست. لطفاً یک URL با ساختار صحیح وارد کنید."
+        );
+        inputRef.current?.focus();
         return;
       }
-      const msg =
-        err instanceof Error ? err.message : "خطای نامشخصی در برقراری ارتباط رخ داد.";
-      onError(msg);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setLocalError(null);
+      setIsLoading(true);
+      setShowHistory(false);
+      setActiveIndex(-1);
+      onAuditStart();
+
+      try {
+        const res = await fetch("/api/audit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: cleanUrl }),
+          signal: controller.signal,
+        });
+
+        const contentType = res.headers.get("content-type") ?? "";
+        const isJson = contentType.includes("application/json");
+
+        let data: AuditResponse | { detail?: string } | null = null;
+        if (isJson) {
+          data = (await res.json()) as AuditResponse | { detail?: string };
+        }
+
+        if (!res.ok) {
+          const detail =
+            data && "detail" in data && typeof data.detail === "string"
+              ? data.detail
+              : `خطای سرور با وضعیت ${res.status}`;
+          throw new Error(detail);
+        }
+
+        if (!data) {
+          throw new Error("پاسخ سرور خالی یا نامعتبر است.");
+        }
+
+        saveToHistory(cleanUrl);
+        onAuditComplete(data as AuditResponse);
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "خطای نامشخصی در برقراری ارتباط رخ داد.";
+        onError(msg);
+      } finally {
+        // فقط اگر این کنترلر هنوز کنترلر فعلی باشد، loading را خاموش کن
+        if (abortControllerRef.current === controller) {
+          setIsLoading(false);
+          abortControllerRef.current = null;
+        }
+      }
+    },
+    [onAuditStart, onAuditComplete, onError, saveToHistory]
+  );
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    runAudit(url);
+
+    // اگر آیتم تاریخچه با کیبورد انتخاب شده باشد، همان را اجرا کن
+    if (showHistory && activeIndex >= 0 && recentUrls[activeIndex]) {
+      const selected = recentUrls[activeIndex];
+      setUrl(selected);
+      void runAudit(selected);
+      return;
+    }
+
+    void runAudit(url);
   };
+
+  const handleHistoryClick = (item: string) => {
+    setUrl(item);
+    setShowHistory(false);
+    setActiveIndex(-1);
+    void runAudit(item);
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!showHistory || recentUrls.length === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((prev) =>
+        prev < recentUrls.length - 1 ? prev + 1 : 0
+      );
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((prev) =>
+        prev > 0 ? prev - 1 : recentUrls.length - 1
+      );
+    } else if (e.key === "Escape") {
+      setShowHistory(false);
+      setActiveIndex(-1);
+    }
+  };
+
+  const historyOpen = showHistory && recentUrls.length > 0;
 
   return (
     <div ref={containerRef} className="relative w-full max-w-3xl mx-auto">
@@ -158,17 +276,31 @@ export default function UrlForm({
           </div>
 
           <input
+            ref={inputRef}
             type="text"
             dir="ltr"
             value={url}
             disabled={isLoading}
             aria-label="URL to audit"
-            aria-expanded={showHistory && recentUrls.length > 0}
-            onFocus={() => recentUrls.length > 0 && setShowHistory(true)}
+            aria-expanded={historyOpen}
+            aria-controls="recent-urls-list"
+            {...(activeIndex >= 0
+              ? { "aria-activedescendant": `recent-url-${activeIndex}` }
+              : {})}
+            role="combobox"
+            aria-autocomplete="list"
+            autoComplete="off"
+            spellCheck={false}
+            onFocus={() => {
+              if (recentUrls.length > 0) {
+                setShowHistory(true);
+              }
+            }}
             onChange={(e) => {
               setUrl(e.target.value);
               if (localError) setLocalError(null);
             }}
+            onKeyDown={handleInputKeyDown}
             placeholder="https://example.com"
             className="w-full rounded-2xl border border-border bg-card/80 py-4 pe-32 ps-12 text-sm text-foreground shadow-sm backdrop-blur-md transition-all placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10 disabled:opacity-50"
           />
@@ -203,7 +335,7 @@ export default function UrlForm({
         </div>
       )}
 
-      {showHistory && recentUrls.length > 0 && (
+      {historyOpen && (
         <div
           role="region"
           aria-label="Recent audit URLs"
@@ -216,33 +348,41 @@ export default function UrlForm({
             </span>
             <button
               type="button"
-              onClick={() => {
-                setRecentUrls([]);
-                localStorage.removeItem(STORAGE_KEY);
-                setShowHistory(false);
-              }}
+              onClick={clearHistory}
               className="text-[11px] text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
             >
               پاک کردن تاریخچه
             </button>
           </div>
-          <ul role="listbox" className="divide-y divide-border/40">
-            {recentUrls.map((item) => (
-              <li key={item} role="option" aria-selected={false}>
-                <button
-                  type="button"
-                  dir="ltr"
-                  onClick={() => {
-                    setUrl(item);
-                    setShowHistory(false);
-                    runAudit(item);
-                  }}
-                  className="w-full px-4 py-2.5 text-start font-mono text-xs text-foreground transition-colors hover:bg-muted/50 truncate cursor-pointer"
+
+          <ul
+            id="recent-urls-list"
+            role="listbox"
+            className="divide-y divide-border/40"
+          >
+            {recentUrls.map((item, index) => {
+              const isActive = index === activeIndex;
+              return (
+                <li
+                  key={item}
+                  id={`recent-url-${index}`}
+                  role="option"
+                  aria-selected={isActive}
                 >
-                  {item}
-                </button>
-              </li>
-            ))}
+                  <button
+                    type="button"
+                    dir="ltr"
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => handleHistoryClick(item)}
+                    className={`w-full px-4 py-2.5 text-start font-mono text-xs text-foreground transition-colors truncate cursor-pointer ${
+                      isActive ? "bg-muted/70" : "hover:bg-muted/50"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
