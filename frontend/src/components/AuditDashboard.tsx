@@ -69,7 +69,8 @@ const STATUS_CONFIG: Record<CheckStatus, StatusMeta> = {
   info: {
     icon: Info,
     label: "سیگنال",
-    badgeClass: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
+    badgeClass:
+      "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
     borderClass: "border-s-sky-500",
     textClass: "text-sky-500",
   },
@@ -83,7 +84,7 @@ const STATUS_CONFIG: Record<CheckStatus, StatusMeta> = {
   },
 };
 
-const CATEGORY_LABELS: Record<CheckCategory | string, string> = {
+const CATEGORY_LABELS: Record<string, string> = {
   technical: "سئوی تکنیکال",
   indexing: "ایندکس‌پذیری و ربات‌ها",
   structured_data: "داده‌های ساختاریافته (Schema)",
@@ -110,49 +111,53 @@ const badgeVariants = cva(
         pass: STATUS_CONFIG.pass.badgeClass,
       },
     },
-    defaultVariants: {
-      status: "info",
-    },
+    defaultVariants: { status: "info" },
   }
 );
 
+/* ---------- Helpers ---------- */
+
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/ۀ|ة/g, "ه")
+    .replace(/\u200c/g, " ")
+    .trim();
+}
+
+function getCategoryLabel(category: CheckCategory | string | undefined): string {
+  if (!category) return "";
+  return CATEGORY_LABELS[category] ?? category;
+}
+
 async function copyToClipboard(text: string): Promise<boolean> {
   if (typeof window === "undefined") return false;
-
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback to execCommand if API fails
-    }
-  }
+  if (!navigator.clipboard || !window.isSecureContext) return false;
 
   try {
-    const textArea = document.createElement("textarea");
-    textArea.value = text;
-    textArea.style.position = "fixed";
-    textArea.style.opacity = "0";
-    textArea.style.left = "-999999px";
-    textArea.setAttribute("aria-hidden", "true");
-    document.body.appendChild(textArea);
-    textArea.focus();
-    textArea.select();
-    const successful = document.execCommand("copy");
-    document.body.removeChild(textArea);
-    return successful;
+    await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     return false;
   }
 }
 
+function compareNames(a: string, b: string): number {
+  const locale = /[\u0600-\u06FF]/.test(a + b) ? "fa" : "en";
+  return a.localeCompare(b, locale, { sensitivity: "base" });
+}
+
+/* ---------- ScoreGauge ---------- */
+
 const ScoreGauge = memo(function ScoreGauge({ score = 0 }: { score: number }) {
-  const gradientId = useId();
-  const safeScore = useMemo(() => {
-    const num = Number(score);
-    if (Number.isNaN(num)) return 0;
-    return Math.max(0, Math.min(100, Math.round(num)));
-  }, [score]);
+  const gradientId = useId().replace(/:/g, "");
+
+  const safeScore = Math.max(
+    0,
+    Math.min(100, Math.round(Number(score) || 0))
+  );
 
   const size = 130;
   const strokeWidth = 10;
@@ -160,11 +165,12 @@ const ScoreGauge = memo(function ScoreGauge({ score = 0 }: { score: number }) {
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - safeScore / 100);
 
-  const strokeColor = useMemo(() => {
-    if (safeScore >= 85) return "hsl(var(--success))";
-    if (safeScore >= 50) return "hsl(38 92% 50%)";
-    return "hsl(var(--destructive))";
-  }, [safeScore]);
+  const strokeColor =
+    safeScore >= 85
+      ? "hsl(var(--success))"
+      : safeScore >= 50
+        ? "hsl(38 92% 50%)"
+        : "hsl(var(--destructive))";
 
   return (
     <div
@@ -202,6 +208,7 @@ const ScoreGauge = memo(function ScoreGauge({ score = 0 }: { score: number }) {
           className="transition-all duration-1000 ease-out"
         />
       </svg>
+
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className="text-3xl font-black tracking-tight tabular-nums text-foreground">
           {safeScore}
@@ -213,6 +220,8 @@ const ScoreGauge = memo(function ScoreGauge({ score = 0 }: { score: number }) {
     </div>
   );
 });
+
+/* ---------- SummaryMetrics ---------- */
 
 const SummaryMetrics = memo(function SummaryMetrics({
   counts,
@@ -235,9 +244,10 @@ const SummaryMetrics = memo(function SummaryMetrics({
           <button
             type="button"
             key={status}
+            aria-pressed={isActive}
             onClick={() => onSelectFilter(isActive ? "all" : status)}
             className={cn(
-              "p-4 rounded-xl border transition-all duration-200 text-start bg-card shadow-sm cursor-pointer",
+              "p-4 rounded-xl border bg-card shadow-sm cursor-pointer text-start transition-all duration-200",
               isActive
                 ? "ring-2 ring-primary border-transparent shadow-md"
                 : "border-border hover:border-border/80"
@@ -249,6 +259,7 @@ const SummaryMetrics = memo(function SummaryMetrics({
               </span>
               <Icon className={cn("size-4", textClass)} />
             </div>
+
             <div className="mt-2 flex items-baseline gap-1">
               <span className="text-2xl font-black tabular-nums text-foreground">
                 {counts[status] ?? 0}
@@ -262,14 +273,27 @@ const SummaryMetrics = memo(function SummaryMetrics({
   );
 });
 
+/* ---------- CheckRow ---------- */
+
 const CheckRow = memo(function CheckRow({ check }: { check: CheckResult }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "success" | "error">("idle");
+
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const contentId = useId();
+  const contentId = useId().replace(/:/g, "");
 
   const meta = STATUS_CONFIG[check.status] ?? STATUS_CONFIG.info;
   const Icon = meta.icon;
+  const categoryName = getCategoryLabel(check.category);
+
+  const content = useMemo(
+    () =>
+      `[${meta.label}] ${check.name}\n` +
+      `دسته: ${categoryName}\n` +
+      `پیام: ${check.message}` +
+      (check.recommendation ? `\nتوصیه فنی: ${check.recommendation}` : ""),
+    [check, meta.label, categoryName]
+  );
 
   useEffect(() => {
     return () => {
@@ -278,24 +302,17 @@ const CheckRow = memo(function CheckRow({ check }: { check: CheckResult }) {
   }, []);
 
   const handleCopy = useCallback(async () => {
-    const categoryName =
-      (check.category && CATEGORY_LABELS[check.category]) || check.category || "";
-    const content = `[${meta.label}] ${check.name}\nدسته: ${categoryName}\nپیام: ${check.message}${
-      check.recommendation ? `\nتوصیه فنی: ${check.recommendation}` : ""
-    }`;
-
     const ok = await copyToClipboard(content);
-    if (ok) {
-      setCopied(true);
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-      timeoutRef.current = setTimeout(() => setCopied(false), 2000);
-    }
-  }, [check, meta]);
+    setCopyState(ok ? "success" : "error");
+
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    timeoutRef.current = setTimeout(() => setCopyState("idle"), 2000);
+  }, [content]);
 
   return (
     <article
       className={cn(
-        "rounded-xl border border-border bg-card text-card-foreground shadow-sm transition-all duration-200 border-s-[5px]",
+        "rounded-xl border border-border border-s-[5px] bg-card text-card-foreground shadow-sm transition-all duration-200",
         meta.borderClass
       )}
     >
@@ -309,9 +326,11 @@ const CheckRow = memo(function CheckRow({ check }: { check: CheckResult }) {
               <h3 className="font-bold text-sm sm:text-base text-foreground truncate">
                 {check.name}
               </h3>
-              <span className="text-xs text-muted-foreground">
-                دسته: {CATEGORY_LABELS[check.category] || check.category}
-              </span>
+              {categoryName && (
+                <span className="text-xs text-muted-foreground">
+                  دسته: {categoryName}
+                </span>
+              )}
             </div>
           </div>
 
@@ -340,9 +359,7 @@ const CheckRow = memo(function CheckRow({ check }: { check: CheckResult }) {
               onClick={() => setIsOpen((prev) => !prev)}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline cursor-pointer"
             >
-              <span>
-                {isOpen ? "بستن راهکار" : "نمایش دستورالعمل بهینه‌سازی"}
-              </span>
+              <span>{isOpen ? "بستن راهکار" : "نمایش دستورالعمل بهینه‌سازی"}</span>
               {isOpen ? (
                 <ChevronUp className="size-3.5" />
               ) : (
@@ -366,15 +383,22 @@ const CheckRow = memo(function CheckRow({ check }: { check: CheckResult }) {
           <span className="font-mono text-muted-foreground/80">
             شناسه: {check.id}
           </span>
+
           <button
             type="button"
             onClick={handleCopy}
+            aria-live="polite"
             className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer"
           >
-            {copied ? (
+            {copyState === "success" ? (
               <>
                 <Check className="size-3 text-emerald-500" />
                 <span className="text-emerald-500">کپی شد</span>
+              </>
+            ) : copyState === "error" ? (
+              <>
+                <AlertTriangle className="size-3 text-destructive" />
+                <span className="text-destructive">کپی ناموفق بود</span>
               </>
             ) : (
               <>
@@ -389,12 +413,14 @@ const CheckRow = memo(function CheckRow({ check }: { check: CheckResult }) {
   );
 });
 
+/* ---------- AuditDashboard ---------- */
+
 export function AuditDashboard({ result, className }: AuditDashboardProps) {
   const [filterStatus, setFilterStatus] = useState<CheckStatus | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortOrder, setSortOrder] = useState<"severity" | "alphabet">(
-    "severity"
-  );
+  const [sortOrder, setSortOrder] = useState<"severity" | "alphabet">("severity");
+
+  const checks = result?.checks ?? [];
 
   const counts = useMemo(() => {
     const acc: Record<CheckStatus, number> = {
@@ -403,77 +429,78 @@ export function AuditDashboard({ result, className }: AuditDashboardProps) {
       info: 0,
       pass: 0,
     };
-    if (!result?.checks) return acc;
-    for (const c of result.checks) {
+
+    for (const c of checks) {
       if (acc[c.status] !== undefined) acc[c.status] += 1;
     }
+
     return acc;
-  }, [result?.checks]);
+  }, [checks]);
 
   const filteredChecks = useMemo(() => {
-    if (!result?.checks) return [];
-    return result.checks
+    const query = normalizeSearchText(searchQuery);
+
+    return checks
       .filter((check) => {
         const matchesStatus =
           filterStatus === "all" || check.status === filterStatus;
-        const query = searchQuery.trim().toLowerCase();
-        const matchesSearch =
-          query === "" ||
-          check.name.toLowerCase().includes(query) ||
-          check.message.toLowerCase().includes(query) ||
-          Boolean(
-            check.recommendation &&
-              check.recommendation.toLowerCase().includes(query)
-          );
 
-        return matchesStatus && matchesSearch;
+        if (!matchesStatus) return false;
+        if (!query) return true;
+
+        return (
+          normalizeSearchText(check.name).includes(query) ||
+          normalizeSearchText(check.message).includes(query) ||
+          normalizeSearchText(categoryNameOf(check)).includes(query) ||
+          normalizeSearchText(check.recommendation ?? "").includes(query)
+        );
+
+        function categoryNameOf(c: CheckResult) {
+          return getCategoryLabel(c.category);
+        }
       })
+      .slice()
       .sort((a, b) => {
         if (sortOrder === "severity") {
-          const aOrder = STATUS_SEVERITY_ORDER[a.status] ?? 99;
-          const bOrder = STATUS_SEVERITY_ORDER[b.status] ?? 99;
-          return aOrder - bOrder;
+          const diff =
+            (STATUS_SEVERITY_ORDER[a.status] ?? 99) -
+            (STATUS_SEVERITY_ORDER[b.status] ?? 99);
+
+          if (diff !== 0) return diff;
         }
-        return a.name.localeCompare(b.name, "fa");
+
+        return compareNames(a.name, b.name);
       });
-  }, [result?.checks, filterStatus, searchQuery, sortOrder]);
+  }, [checks, filterStatus, searchQuery, sortOrder]);
 
   const handleExportJSON = useCallback(() => {
     const blob = new Blob([JSON.stringify(result, null, 2)], {
       type: "application/json",
     });
+
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
+
     link.href = url;
     link.download = `audit-report-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    link.remove();
+
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [result]);
 
-  if (!result?.checks || result.checks.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed border-border bg-card">
-        <Layers className="size-12 text-muted-foreground/50 mb-4 animate-pulse" />
-        <h3 className="text-base font-bold text-foreground">
-          داده‌ای برای نمایش وجود ندارد
-        </h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          هیچ آزمونی در خروجی پاسخ یافت نشد.
-        </p>
-      </div>
-    );
-  }
+  const hasChecks = checks.length > 0;
 
   return (
     <section
       dir="rtl"
       className={cn("w-full max-w-5xl mx-auto space-y-6 text-start", className)}
     >
+      {/* Header */}
       <div className="p-6 sm:p-8 rounded-2xl border border-border bg-card text-card-foreground shadow-sm">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div className="space-y-3 w-full sm:w-auto">
+          <div className="space-y-3 w-full sm:w-auto min-w-0">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold">
               <BarChart3 className="size-3.5" />
               <span>نتیجه ارزیابی سلامت تکنیکال</span>
@@ -483,88 +510,126 @@ export function AuditDashboard({ result, className }: AuditDashboardProps) {
               <h1 className="text-2xl font-black text-foreground">
                 گزارش ممیزی سورس
               </h1>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground pt-1">
-                <span className="flex items-center gap-1 font-mono" dir="ltr">
-                  <ExternalLink className="size-3" />
-                  {result.url}
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground pt-1 min-w-0">
+                <span className="inline-flex max-w-full items-center gap-1 font-mono" dir="ltr">
+                  <ExternalLink className="size-3 shrink-0" />
+                  {result?.url ? (
+                    <a
+                      href={result.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="truncate hover:text-foreground hover:underline"
+                      title={result.url}
+                    >
+                      {result.url}
+                    </a>
+                  ) : (
+                    <span className="truncate">—</span>
+                  )}
                 </span>
-                <span>•</span>
+
+                <span aria-hidden="true">•</span>
+
                 <span className="flex items-center gap-1">
                   <Clock className="size-3" />
-                  {result.execution_time_ms} میلی‌ثانیه
+                  {result?.execution_time_ms != null
+                    ? `${result.execution_time_ms} میلی‌ثانیه`
+                    : "—"}
                 </span>
-                <span>•</span>
-                <span>کد وضعیت HTTP: {result.status_code}</span>
+
+                <span aria-hidden="true">•</span>
+
+                <span>
+                  کد وضعیت HTTP: {result?.status_code ?? "—"}
+                </span>
               </div>
             </div>
           </div>
 
           <div className="shrink-0">
-            <ScoreGauge score={result.final_score} />
+            <ScoreGauge score={result?.final_score ?? 0} />
           </div>
         </div>
       </div>
 
-      <SummaryMetrics
-        counts={counts}
-        activeFilter={filterStatus}
-        onSelectFilter={setFilterStatus}
-      />
-
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-2 bg-card rounded-xl border border-border">
-        <div className="relative flex-1">
-          <Search className="absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="جستجو در آزمون‌ها، خطاها و توصیه‌ها..."
-            className="w-full ps-9 pe-4 py-2 text-sm rounded-lg bg-transparent border-0 focus:outline-none focus:ring-1 focus:ring-ring text-foreground placeholder:text-muted-foreground"
+      {!hasChecks ? (
+        <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed border-border bg-card">
+          <Layers className="size-12 text-muted-foreground/50 mb-4" />
+          <h2 className="text-base font-bold text-foreground">
+            داده‌ای برای نمایش وجود ندارد
+          </h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            هیچ آزمونی در خروجی پاسخ یافت نشد.
+          </p>
+        </div>
+      ) : (
+        <>
+          <SummaryMetrics
+            counts={counts}
+            activeFilter={filterStatus}
+            onSelectFilter={setFilterStatus}
           />
-        </div>
 
-        <div className="flex items-center gap-2 border-t sm:border-t-0 pt-2 sm:pt-0 border-border">
-          <div className="flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
-            <SlidersHorizontal className="size-3.5" />
-            <span>مرتب‌سازی:</span>
+          {/* Toolbar */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-2 bg-card rounded-xl border border-border">
+            <div className="relative flex-1">
+              <Search className="absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="جستجو در آزمون‌ها، خطاها و توصیه‌ها..."
+                aria-label="جستجو در آزمون‌ها"
+                className="w-full ps-9 pe-4 py-2 text-sm rounded-lg bg-transparent border-0 focus:outline-none focus:ring-1 focus:ring-ring text-foreground placeholder:text-muted-foreground"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 border-t sm:border-t-0 pt-2 sm:pt-0 border-border">
+              <div className="flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
+                <SlidersHorizontal className="size-3.5" />
+                <span>مرتب‌سازی:</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setSortOrder((prev) =>
+                    prev === "severity" ? "alphabet" : "severity"
+                  )
+                }
+                className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium rounded-lg border border-input bg-background hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer"
+              >
+                <ArrowUpDown className="size-3.5" />
+                <span>{sortOrder === "severity" ? "شدت خطا" : "الفبا"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportJSON}
+                className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-xs cursor-pointer"
+                title="دانلود کل خروجی JSON"
+              >
+                <Download className="size-3.5" />
+                <span>خروجی</span>
+              </button>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              setSortOrder((prev) =>
-                prev === "severity" ? "alphabet" : "severity"
-              )
-            }
-            className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium rounded-lg border border-input bg-background hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer"
-          >
-            <ArrowUpDown className="size-3.5" />
-            <span>{sortOrder === "severity" ? "شدت خطا" : "الفبا"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportJSON}
-            className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-xs cursor-pointer"
-            title="دانلود کل خروجی JSON"
-          >
-            <Download className="size-3.5" />
-            <span>خروجی</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        {filteredChecks.length > 0 ? (
-          filteredChecks.map((check) => (
-            <CheckRow key={check.id} check={check} />
-          ))
-        ) : (
-          <div className="p-8 text-center rounded-xl border border-border bg-card text-sm text-muted-foreground">
-            هیچ آزمونی مطابق با فیلتر یا عبارت جستجوی وارد شده پیدا نشد.
+          {/* Results */}
+          <div className="space-y-3">
+            {filteredChecks.length > 0 ? (
+              filteredChecks.map((check) => (
+                <CheckRow key={check.id} check={check} />
+              ))
+            ) : (
+              <div className="p-8 text-center rounded-xl border border-border bg-card text-sm text-muted-foreground">
+                هیچ آزمونی مطابق با فیلتر یا عبارت جستجوی وارد شده پیدا نشد.
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </section>
   );
 }
