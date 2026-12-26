@@ -1,18 +1,34 @@
-from typing import AsyncGenerator
 import json
-from backend.app.engine.renderer import HybridRenderer
-from backend.app.engine.rules.indexability import CanonicalTagRule
+from collections.abc import AsyncGenerator
+
 from bs4 import BeautifulSoup
 
+from ..renderer import HybridRenderer
+from ..rules.base import BaseRule
+from ..rules.indexability import CanonicalTagRule
+
+
 class AuditPipeline:
-    def __init__(self):
+    def __init__(self, rules: list[BaseRule] | None = None):
         self.renderer = HybridRenderer()
-        self.rules = [CanonicalTagRule()]  # افزودن بقیه رول‌ها به لیست
+        # افزودن بقیه رول‌ها به لیست
+        self.rules: list[BaseRule] = rules if rules is not None else [CanonicalTagRule()]
 
     async def execute_stream(self, url: str) -> AsyncGenerator[str, None]:
         yield json.dumps({"step": "INIT", "message": f"Securing target: {url}"})
-        
-        html, status, headers = await self.renderer.fetch(url)
+
+        try:
+            html, status, headers = await self.renderer.fetch(url)
+        except Exception as exc:
+            yield json.dumps(
+                {
+                    "step": "ERROR",
+                    "stage": "FETCH",
+                    "message": str(exc),
+                }
+            )
+            return
+
         yield json.dumps({"step": "FETCHED", "status": status})
 
         soup = BeautifulSoup(html, "lxml")
@@ -20,14 +36,36 @@ class AuditPipeline:
         score = 100
 
         for rule in self.rules:
-            res = rule.evaluate(soup, {"url": url, "status": status, "headers": headers})
-            results.append(res.dict())
-            if not res.passed:
-                score = max(0, score - res.deduction)
-            yield json.dumps({"step": "RULE_EVALUATED", "data": res.dict()})
+            try:
+                res = rule.evaluate(
+                    soup,
+                    {"url": url, "status": status, "headers": headers},
+                )
+            except Exception as exc:
+                # شکست یک rule نباید کل pipeline را متوقف کند.
+                yield json.dumps(
+                    {
+                        "step": "RULE_ERROR",
+                        "rule_id": getattr(rule, "rule_id", "UNKNOWN"),
+                        "message": str(exc),
+                    }
+                )
+                continue
 
-        yield json.dumps({
-            "step": "COMPLETE",
-            "score": score,
-            "results": results
-        })
+            data = res.model_dump()
+            results.append(data)
+
+            if not res.passed:
+                # کسر امتیاز هیچ‌وقت از max_deduction همان rule بیشتر نشود.
+                deduction = min(res.deduction, getattr(rule, "max_deduction", res.deduction))
+                score = max(0, score - deduction)
+
+            yield json.dumps({"step": "RULE_EVALUATED", "data": data})
+
+        yield json.dumps(
+            {
+                "step": "COMPLETE",
+                "score": score,
+                "results": results,
+            }
+        )
