@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
 # Relative imports: this file lives in backend/app/api/v1/
-# `...` goes up from v1 -> api -> app, so core/engine are siblings of api/.
 from ...core.security import validate_target_url
 from ...engine.pipeline import AuditPipeline
 
