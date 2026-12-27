@@ -1,99 +1,81 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
 @layer base {
   :root {
     --background: oklch(0.99 0.002 241);
     --foreground: oklch(0.14 0.02 240);
-    
     --card: oklch(1 0 0 / 0.85);
+    --card-foreground: oklch(0.14 0.02 240);
     --card-border: oklch(0.92 0.01 240 / 0.8);
-
     --primary: oklch(0.55 0.22 255);
     --primary-foreground: oklch(0.98 0.01 240);
-
     --secondary: oklch(0.96 0.01 240);
     --secondary-foreground: oklch(0.2 0.03 240);
-
     --muted: oklch(0.96 0.005 240);
     --muted-foreground: oklch(0.5 0.02 240);
-
     --accent: oklch(0.95 0.03 255);
     --accent-foreground: oklch(0.2 0.05 255);
-
     --destructive: oklch(0.6 0.22 25);
     --destructive-foreground: oklch(0.98 0 0);
-
     --success: oklch(0.62 0.19 145);
     --success-foreground: oklch(0.98 0 0);
-
     --border: oklch(0.9 0.01 240 / 0.7);
+    --input: oklch(0.9 0.01 240 / 0.7);
     --ring: oklch(0.55 0.22 255 / 0.4);
-
     color-scheme: light;
+    scrollbar-color: var(--muted-foreground) var(--background);
   }
 
   .dark {
-    /* OLED-Ready Deep Contrast */
     --background: oklch(0.1 0.015 240);
     --foreground: oklch(0.98 0.005 240);
-    
     --card: oklch(0.14 0.02 240 / 0.75);
     --card-foreground: oklch(0.98 0.005 240);
-    --card-border: oklch(1 1 1 / 0.08);
-
+    --card-border: oklch(1 0 0 / 0.08);
     --primary: oklch(0.65 0.22 255);
     --primary-foreground: oklch(0.12 0.02 240);
-
     --secondary: oklch(0.18 0.02 240);
     --secondary-foreground: oklch(0.98 0.005 240);
-
     --muted: oklch(0.18 0.015 240);
     --muted-foreground: oklch(0.65 0.02 240);
-
     --accent: oklch(0.22 0.04 255);
     --accent-foreground: oklch(0.98 0.01 255);
-
-    --destructive: oklch(0.5 0.2 25);
+    --destructive: oklch(0.55 0.2 25);
     --destructive-foreground: oklch(0.98 0 0);
-
     --success: oklch(0.65 0.18 145);
     --success-foreground: oklch(0.1 0.02 145);
-
     --border: oklch(0.25 0.015 240 / 0.6);
+    --input: oklch(0.25 0.015 240 / 0.6);
     --ring: oklch(0.65 0.22 255 / 0.5);
-
     color-scheme: dark;
   }
 
-  *, *::before, *::after {
-    border-color: var(--border);
-    box-sizing: border-box;
-  }
+  /* اصلاح: به‌جای * {border-color} که یوتیلیتی‌های Tailwind را override می‌کرد */
+  *, *::before, *::after { box-sizing: border-box; }
 
   html {
     scroll-behavior: smooth;
+    scroll-padding-top: 5rem;
     -webkit-tap-highlight-color: transparent;
     text-rendering: optimizeLegibility;
   }
 
   body {
-    background-color: var(--background);
-    color: var(--foreground);
+    @apply bg-background text-foreground antialiased selection:bg-primary/25 selection:text-foreground;
     min-height: 100dvh;
+    font-family: ui-sans-system, system-ui, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11", "ss01";
-    @apply antialiased selection:bg-primary/25 selection:text-primary;
   }
+
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 }
 
-/* -------------------------------------------------------------------------- */
-/* Keyframes & Springs                                                        */
-/* -------------------------------------------------------------------------- */
 @keyframes sweep {
   0% { transform: translateX(-150%) skewX(-20deg); }
   50%, 100% { transform: translateX(200%) skewX(-20deg); }
 }
-
 @keyframes pulse-ring {
   0% { transform: scale(0.95); opacity: 0.8; }
   60% { transform: scale(2.4); opacity: 0; }
@@ -101,88 +83,62 @@
 }
 
 @layer components {
-  /* 1. Next-Gen Bento Card: لبه‌های نوری براق (Specular Edge) + بک‌دراپ داینامیک */
   .card-pro {
-    @apply relative isolate overflow-hidden rounded-3xl p-6 backdrop-blur-2xl transition-all;
+    @apply relative isolate overflow-hidden rounded-3xl p-6 backdrop-blur-2xl;
     background: var(--card);
+    color: var(--card-foreground);
     border: 1px solid var(--card-border);
-    box-shadow: 
-      0 1px 2px 0 oklch(0 0 0 / 0.03),
-      0 10px 30px -10px oklch(0 0 0 / 0.08);
-    transition-duration: 400ms;
-    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); /* Spring-like */
+    box-shadow: 0 1px 2px oklch(0 0 0 / 0.03), 0 10px 30px -10px oklch(0 0 0 / 0.08);
+    transition: transform 400ms cubic-bezier(0.16, 1, 0.3, 1),
+                box-shadow 400ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 400ms ease;
   }
-
   .card-pro:hover {
     transform: translateY(-3px);
-    box-shadow: 
-      0 0 0 1px var(--primary),
-      0 20px 40px -15px oklch(0 0 0 / 0.15);
+    border-color: var(--ring);
+    box-shadow: 0 0 0 1px var(--ring), 0 20px 40px -15px oklch(0 0 0 / 0.15);
   }
 
-  /* 2. Interactive Shimmer Button: ماسک زاویه‌دار طبیعی بدون بلاک کردن پوینتر */
   .btn-shimmer {
-    @apply relative inline-flex h-11 items-center justify-center overflow-hidden rounded-2xl
-      px-6 text-sm font-medium transition-all duration-200 select-none;
+    @apply relative inline-flex h-11 items-center justify-center overflow-hidden rounded-2xl px-6 text-sm font-medium select-none;
     background: var(--card);
     color: var(--foreground);
     border: 1px solid var(--border);
     box-shadow: 0 1px 2px oklch(0 0 0 / 0.04);
+    transition: border-color 200ms ease, background-color 200ms ease;
   }
-
   .btn-shimmer::after {
     content: "";
-    @apply pointer-events-none absolute inset-0 -translate-x-full;
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      oklch(1 1 1 / 0.15) 50%,
-      transparent 100%
-    );
+    @apply pointer-events-none absolute inset-0;
+    background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.15), transparent);
     animation: sweep 3.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
+  .btn-shimmer:hover { border-color: var(--ring); background: var(--secondary); }
+  .btn-shimmer:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary); }
 
-  .btn-shimmer:hover {
-    border-color: var(--ring);
-    background: var(--secondary);
-  }
-
-  .btn-shimmer:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary);
-  }
-
-  /* 3. High-Conversion Glow Button (Micro-spring physics) */
   .btn-neon {
-    @apply relative inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-2.5 
-      text-sm font-semibold select-none transition-all;
+    @apply relative inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-semibold select-none;
     background: var(--primary);
     color: var(--primary-foreground);
     box-shadow: 0 4px 20px -2px oklch(from var(--primary) l c h / 0.4);
     transition: transform 250ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 250ms ease;
   }
-
   .btn-neon:hover {
     transform: scale(1.025) translateY(-1px);
     box-shadow: 0 8px 30px oklch(from var(--primary) l c h / 0.6);
   }
-
   .btn-neon:active {
     transform: scale(0.97) translateY(0);
     box-shadow: 0 2px 10px oklch(from var(--primary) l c h / 0.3);
   }
+  .btn-neon:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary); }
 
-  /* 4. Sub-pixel Radar Indicator */
-  .status-radar {
-    @apply relative inline-flex h-3 w-3 items-center justify-center;
-  }
-
+  .status-radar { @apply relative inline-flex h-3 w-3 items-center justify-center; }
   .status-radar > span:first-child {
     @apply absolute inline-flex h-full w-full rounded-full;
     background-color: var(--success);
     animation: pulse-ring 2.2s cubic-bezier(0.2, 0.4, 0.3, 1) infinite;
   }
-
   .status-radar > span:last-child {
     @apply relative inline-flex h-2 w-2 rounded-full;
     background-color: var(--success);
@@ -191,29 +147,24 @@
 }
 
 @layer utilities {
-  /* Spotlight با انتشار نور مخملی و طبیعی */
   .spotlight {
-    background: radial-gradient(
-      600px circle at var(--x, 50%) var(--y, 50%),
-      oklch(from var(--primary) l c h / 0.12),
-      transparent 75%
-    );
+    pointer-events: none;
+    background: radial-gradient(600px circle at var(--x, 50%) var(--y, 50%),
+      oklch(from var(--primary) l c h / 0.12), transparent 75%);
   }
-
-  /* نویز با متد ترکیب مدرن (سریع‌تر و بدون افت فریم) */
   .bg-noise {
-    background-image: radial-gradient(rgba(128, 128, 128, 0.15) 1px, transparent 0);
+    background-image: radial-gradient(color-mix(in oklch, var(--foreground) 12%, transparent) 1px, transparent 0);
     background-size: 24px 24px;
   }
-
-  /* مهار کشیدگی متن در عناوین */
-  .text-balance {
-    text-wrap: balance;
-  }
+  /* text-balance در Tailwind 3.4+ داخلی است؛ حذف شد تا تداخل نکند */
 }
 
-/* کاهش بار انیمیشن برای کاربران حساس */
+@media (hover: none) {
+  .card-pro:hover, .btn-neon:hover { transform: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
