@@ -1,4 +1,5 @@
 "use client";
+
 import { useState, useCallback } from "react";
 import {
   AlertCircle,
@@ -17,35 +18,41 @@ interface AuditState {
   data: AuditResponse | null;
   error: string | null;
 }
+
 export default function Home() {
   const [state, setState] = useState<AuditState>({
     status: "idle",
     data: null,
     error: null,
   });
+
   const handleAuditStart = useCallback(() => {
     setState({ status: "loading", data: null, error: null });
   }, []);
+
   const handleAuditComplete = useCallback((result: AuditResponse) => {
     setState({ status: "success", data: result, error: null });
   }, []);
+
   const handleError = useCallback((message: string) => {
     setState({ status: "error", data: null, error: message });
   }, []);
+
   const handleReset = useCallback(() => {
     setState({ status: "idle", data: null, error: null });
   }, []);
+
   const isLoading = state.status === "loading";
   const isError = state.status === "error";
   const isSuccess = state.status === "success" && state.data !== null;
   const isIdle = state.status === "idle";
+
   return (
     <main
       dir="rtl"
       className="min-h-screen bg-gradient-to-b from-background via-background to-secondary/20 px-4 py-12 sm:px-6 lg:px-8"
     >
       <div className="mx-auto max-w-5xl space-y-10">
-        {/* Header section */}
         <header className="space-y-4 text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
             <Sparkles aria-hidden="true" className="size-3.5" />
@@ -60,7 +67,7 @@ export default function Home() {
             تحلیل خیلی عمیق سئوی تکنیکال، ساختار داده و اسکیماهای استاندارد وردپرس
           </p>
         </header>
-        {/* Audit trigger form */}
+
         <section aria-label="فرم شروع تحلیل" className="relative z-10">
           <UrlForm
             onAuditStart={handleAuditStart}
@@ -68,7 +75,7 @@ export default function Home() {
             onError={handleError}
           />
         </section>
-        {/* Live status announcements and loading/error states */}
+
         <div aria-atomic="true" aria-live="polite">
           {isLoading && (
             <section
@@ -93,16 +100,14 @@ export default function Home() {
                   لینک‌ها و داده‌های ساختاریافته؛ معمولاً ۵ تا ۱۵ ثانیه
                 </p>
               </div>
-              <div
-                aria-hidden="true"
-                className="grid grid-cols-3 gap-3 pt-2"
-              >
+              <div aria-hidden="true" className="grid grid-cols-3 gap-3 pt-2">
                 <div className="h-10 animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
                 <div className="h-10 animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
                 <div className="h-10 animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
               </div>
             </section>
           )}
+
           {isError && (
             <section
               role="alert"
@@ -116,35 +121,35 @@ export default function Home() {
                   />
                   <div className="space-y-1 text-start text-sm">
                     <p className="font-bold text-destructive">
-                     باحال خطا در اجرای تحلیل
+                      خطا در اجرای تحلیل
                     </p>
                     <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
-                      {state.error}
+                      {state.error ?? "خطای نامشخصی رخ داد."}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="rounded-lg p-1 text-destructive/80 transition-colors hover:bg-destructive/20 hover:text-destructive"
+                  className="rounded-lg p-1 text-destructive/80 transition-colors hover:bg-destructive/20 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
                   aria-label="بستن پیام خطا"
                 >
-                  <XCircle className="size-5" />
+                  <XCircle aria-hidden="true" className="size-5" />
                 </button>
               </div>
             </section>
           )}
         </div>
-        {/* Dashboard report display */}
+
         {isSuccess && state.data && (
           <section aria-label="نتیجه تحلیل سئو" className="pt-4">
             <AuditDashboard result={state.data} />
           </section>
         )}
-        {/* Introductory feature cards shown only in idle state */}
+
         {isIdle && (
           <section
-            aria-label="قابلیت‌های سامانه‌های جالب"
+            aria-label="قابلیت‌های سامانه"
             className="grid grid-cols-1 gap-4 border-t border-border/50 pt-10 md:grid-cols-3"
           >
             <article className="card-pro space-y-2 p-5 text-start">
@@ -155,10 +160,10 @@ export default function Home() {
                 تحلیل سئوی تکنیکال
               </h2>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                ارزیابی وضعیت HTTP، ریدایرکت‌ها، متاتگ‌های ایندکس و تگ
-                کنونیکال.
+                ارزیابی وضعیت HTTP، ریدایرکت‌ها، متاتگ‌های ایندکس و تگ کنونیکال.
               </p>
             </article>
+
             <article className="card-pro space-y-2 p-5 text-start">
               <div className="w-fit rounded-lg bg-emerald-500/10 p-2 text-emerald-500">
                 <Layers aria-hidden="true" className="size-4" />
@@ -167,10 +172,10 @@ export default function Home() {
                 بررسی داده‌های ساختاریافته
               </h2>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                شناسایی JSON-LD و انواعی مانند Organization، Article و
-                BreadcrumbList.
+                شناسایی JSON-LD و انواعی مانند Organization، Article و BreadcrumbList.
               </p>
             </article>
+
             <article className="card-pro space-y-2 p-5 text-start">
               <div className="w-fit rounded-lg bg-amber-500/10 p-2 text-amber-500">
                 <Sparkles aria-hidden="true" className="size-4" />
@@ -179,8 +184,7 @@ export default function Home() {
                 تشخیص وردپرس
               </h2>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                تشخیص نشانه‌های وردپرس و گزارش سیگنال‌های فنی قابل استخراج از
-                صفحه.
+                تشخیص نشانه‌های وردپرس و گزارش سیگنال‌های فنی قابل استخراج از صفحه.
               </p>
             </article>
           </section>
