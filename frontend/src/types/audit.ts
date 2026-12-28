@@ -1,5 +1,7 @@
 export const CHECK_STATUSES = ["success", "warning", "error", "info"] as const;
 export type CheckStatus = (typeof CHECK_STATUSES)[number];
+// اجازه‌ی وضعیت سفارشی از بک‌اند، همراه با autocomplete برای مقادیر شناخته‌شده
+export type AnyCheckStatus = CheckStatus | (string & {});
 
 export const CHECK_CATEGORIES = [
   "technical",
@@ -10,6 +12,7 @@ export const CHECK_CATEGORIES = [
   "security",
 ] as const;
 export type CheckCategory = (typeof CHECK_CATEGORIES)[number];
+export type AnyCheckCategory = CheckCategory | (string & {});
 
 export type Nullable<T> = T | null;
 
@@ -38,13 +41,16 @@ export type KnownAuditCheckKey =
 
 export type AuditCheckKey = KnownAuditCheckKey | (string & {});
 
-export type SeoCheckValue =
+/** Recursive JSON-compatible value (matches what JSON.parse / FastAPI actually return). */
+export type JsonValue =
   | string
   | number
   | boolean
   | null
-  | Record<string, unknown>
-  | unknown[];
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+export type SeoCheckValue = JsonValue;
 
 /**
  * Individual audit check representation matching FastAPI Pydantic schema and UI contract.
@@ -53,8 +59,8 @@ export interface CheckItem {
   id: string;
   key: AuditCheckKey;
   title: string;
-  category: CheckCategory;
-  status: CheckStatus;
+  category: AnyCheckCategory;
+  status: AnyCheckStatus;
   value: SeoCheckValue;
   message: string;
   recommendation: Nullable<string>;
@@ -63,6 +69,7 @@ export interface CheckItem {
 
 /**
  * Open Graph metadata container.
+ * `type` reserves `type` as a property name is legal in TS interfaces.
  */
 export interface OpenGraphData {
   title?: Nullable<string>;
@@ -71,6 +78,7 @@ export interface OpenGraphData {
   url?: Nullable<string>;
   type?: Nullable<string>;
   site_name?: Nullable<string>;
+  [key: string]: JsonValue | undefined;
 }
 
 /**
@@ -91,8 +99,10 @@ export interface AuditResponse {
   id: string;
   url: string;
   final_url: string;
-  audit_timestamp: string; // ISO 8601 string representation
-  score: number; // Normalized range: 0 - 100
+  /** ISO 8601 string, e.g. "2026-12-28T12:00:00Z" */
+  audit_timestamp: string;
+  /** Normalized range: 0 - 100 */
+  score: number;
 
   // Server & HTTP transport
   http_status_code: number;
@@ -129,8 +139,18 @@ export interface AuditResponse {
 
   // Evaluated check collection
   checks: CheckItem[];
+
+  /** Optional on older payloads; present when backend includes summary. */
+  summary?: Nullable<AuditSummary>;
 }
 
 // Backward compatibility aliases
 export type CheckResult = CheckItem;
 export type AuditReport = AuditResponse;
+
+// Type guards (handy for narrowing the loose string unions at runtime)
+export const isCheckStatus = (v: string): v is CheckStatus =>
+  (CHECK_STATUSES as readonly string[]).includes(v);
+
+export const isCheckCategory = (v: string): v is CheckCategory =>
+  (CHECK_CATEGORIES as readonly string[]).includes(v);
