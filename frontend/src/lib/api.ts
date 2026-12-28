@@ -22,7 +22,7 @@ export interface ApiErrorResponse {
 export class ApiError extends Error {
   status: number;
   statusText: string;
-  data: unknown;
+  data: ApiErrorResponse | null;
 
   constructor({
     message,
@@ -33,7 +33,7 @@ export class ApiError extends Error {
     message: string;
     status: number;
     statusText: string;
-    data: unknown;
+    data: ApiErrorResponse | null;
   }) {
     super(message);
     this.name = "ApiError";
@@ -43,29 +43,33 @@ export class ApiError extends Error {
   }
 }
 
-/**
- * Format Pydantic V2 and FastAPI 422 validation errors into human-readable strings.
- */
 function extractErrorMessage(
-  errorData: ApiErrorResponse | unknown,
+  errorData: ApiErrorResponse | null,
   fallback: string
 ): string {
-  if (typeof errorData === "object" && errorData !== null) {
-    const data = errorData as ApiErrorResponse;
+  if (!errorData) return fallback;
 
-    if (typeof data.detail === "string") return data.detail;
-    if (Array.isArray(data.detail) && data.detail.length > 0) {
-      return data.detail
-        .map((err) => {
-          const path = Array.isArray(err.loc)
-            ? err.loc.filter((l) => String(l) !== "body").join(".")
-            : "";
-          return path ? `${path}: ${err.msg}` : err.msg;
-        })
-        .join(" | ");
-    }
-    if (typeof data.message === "string") return data.message;
-    if (typeof data.error === "string") return data.error;
+  if (typeof errorData.detail === "string" && errorData.detail.trim()) {
+    return errorData.detail;
+  }
+
+  if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
+    return errorData.detail
+      .map((err) => {
+        const path = Array.isArray(err.loc)
+          ? err.loc.filter((l) => String(l) !== "body").join(".")
+          : "";
+        return path ? `${path}: ${err.msg}` : err.msg;
+      })
+      .join(" | ");
+  }
+
+  if (typeof errorData.message === "string" && errorData.message.trim()) {
+    return errorData.message;
+  }
+
+  if (typeof errorData.error === "string" && errorData.error.trim()) {
+    return errorData.error;
   }
 
   return fallback;
@@ -79,31 +83,77 @@ async function parseJsonSafely<T>(response: Response): Promise<T | null> {
   }
 }
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+function getReasonName(reason: unknown): string | undefined {
+  if (reason instanceof DOMException) return reason.name;
+  if (reason instanceof Error) return reason.name;
+  return undefined;
+}
+
 /**
- * Combine multiple AbortSignals with compatibility fallback for older runtimes.
+ * Creates a timeout signal using AbortController (compatible everywhere),
+ * and returns a cleanup function to clear the timer.
  */
-function combineSignals(signals: (AbortSignal | undefined)[]): AbortSignal {
+function createTimeoutSignal(timeoutMs: number): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    const reason =
+      typeof DOMException !== "undefined"
+        ? new DOMException("The operation timed out.", "TimeoutError")
+        : new Error("The operation timed out.");
+    controller.abort(reason);
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    cleanup: () => clearTimeout(timer),
+  };
+}
+
+function combineSignals(
+  signals: (AbortSignal | undefined)[]
+): { signal: AbortSignal; cleanup: () => void } {
   const activeSignals = signals.filter(
     (s): s is AbortSignal => typeof s !== "undefined"
   );
 
+  if (activeSignals.length === 0) {
+    return { signal: new AbortController().signal, cleanup: () => {} };
+  }
+
   if (typeof AbortSignal.any === "function") {
-    return AbortSignal.any(activeSignals);
+    return { signal: AbortSignal.any(activeSignals), cleanup: () => {} };
   }
 
   const controller = new AbortController();
+  const handlers: { signal: AbortSignal; handler: () => void }[] = [];
+
   for (const signal of activeSignals) {
     if (signal.aborted) {
       controller.abort(signal.reason);
-      return controller.signal;
+      return { signal: controller.signal, cleanup: () => {} };
     }
-    signal.addEventListener(
-      "abort",
-      () => controller.abort(signal.reason),
-      { once: true }
-    );
+    const handler = () => {
+      controller.abort(signal.reason);
+      cleanup();
+    };
+    handlers.push({ signal, handler });
+    signal.addEventListener("abort", handler, { once: true });
   }
-  return controller.signal;
+
+  function cleanup() {
+    for (const { signal, handler } of handlers) {
+      signal.removeEventListener("abort", handler);
+    }
+  }
+
+  return { signal: controller.signal, cleanup };
 }
 
 export interface AuditRequestOptions {
@@ -115,15 +165,29 @@ export const performAudit = async (
   url: string,
   options?: AuditRequestOptions
 ): Promise<AuditResponse> => {
-  const trimmedUrl = url.trim();
+  const trimmedUrl = url?.trim() ?? "";
 
   if (!trimmedUrl) {
     throw new Error("آدرس سایت نمی‌تواند خالی باشد.");
   }
 
+  try {
+    new URL(trimmedUrl);
+  } catch {
+    throw new Error("آدرس واردشده یک URL معتبر نیست.");
+  }
+
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const combinedSignal = combineSignals([options?.signal, timeoutSignal]);
+
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error("مهلت زمانی (timeoutMs) باید عددی مثبت باشد.");
+  }
+
+  const { signal: timeoutSignal, cleanup: clearTimeoutTimer } =
+    createTimeoutSignal(timeoutMs);
+
+  const { signal: combinedSignal, cleanup: cleanupCombined } =
+    combineSignals([options?.signal, timeoutSignal]);
 
   try {
     const response = await fetch(AUDIT_ENDPOINT, {
@@ -138,7 +202,9 @@ export const performAudit = async (
 
     if (!response.ok) {
       const errorData = await parseJsonSafely<ApiErrorResponse>(response);
-      const fallbackMessage = `خطای سرور: ${response.status} ${response.statusText}`;
+      const fallbackMessage = response.statusText
+        ? `خطای سرور: ${response.status} ${response.statusText}`
+        : `خطای سرور: ${response.status}`;
       const errorMessage = extractErrorMessage(errorData, fallbackMessage);
 
       throw new ApiError({
@@ -157,19 +223,29 @@ export const performAudit = async (
 
     return data;
   } catch (error: unknown) {
-    const isTimeout =
-      (error instanceof DOMException && error.name === "TimeoutError") ||
-      (combinedSignal.aborted &&
-        (combinedSignal.reason?.name === "TimeoutError" ||
-          timeoutSignal.aborted));
+    const userAborted = options?.signal?.aborted === true;
+    const timeoutAborted =
+      timeoutSignal.aborted ||
+      getReasonName(combinedSignal.reason) === "TimeoutError";
 
-    if (isTimeout) {
+    // User cancellation takes precedence and must be propagated as-is.
+    if (userAborted) {
+      if (isAbortError(error)) throw error;
+      if (error instanceof ApiError) throw error;
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+
+    if (timeoutAborted) {
       throw new Error(
         `مهلت پردازش به پایان رسید (بیش از ${timeoutMs / 1000} ثانیه). سرور یا دامنه مقصد پاسخگو نیست.`
       );
     }
 
-    if (error instanceof DOMException && error.name === "AbortError") {
+    if (isAbortError(error)) {
+      throw error;
+    }
+
+    if (error instanceof ApiError) {
       throw error;
     }
 
@@ -180,5 +256,8 @@ export const performAudit = async (
     }
 
     throw error;
+  } finally {
+    cleanupCombined();
+    clearTimeoutTimer();
   }
 };
