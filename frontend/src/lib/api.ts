@@ -1,263 +1,175 @@
-import type { AuditResponse } from "@/types/audit";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
-  "http://127.0.0.1:8000";
+import asyncio
+from typing import Any
 
-const AUDIT_ENDPOINT = `${API_BASE_URL}/api/audit`;
-const DEFAULT_TIMEOUT_MS = 30_000;
+import httpx
+from pydantic import BaseModel, Field, HttpUrl
 
-export interface ValidationErrorItem {
-  loc: (string | number)[];
-  msg: string;
-  type?: string;
-}
 
-export interface ApiErrorResponse {
-  detail?: string | ValidationErrorItem[];
-  message?: string;
-  error?: string;
-}
+API_BASE_URL = "http://127.0.0.1:8000"
+AUDIT_ENDPOINT = f"{API_BASE_URL}/api/audit"
+DEFAULT_TIMEOUT_SECONDS = 30.0
 
-export class ApiError extends Error {
-  status: number;
-  statusText: string;
-  data: ApiErrorResponse | null;
 
-  constructor({
-    message,
-    status,
-    statusText,
-    data,
-  }: {
-    message: string;
-    status: number;
-    statusText: string;
-    data: ApiErrorResponse | null;
-  }) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.statusText = statusText;
-    this.data = data;
-  }
-}
+class ValidationErrorItem(BaseModel):
+    loc: list[str | int]
+    msg: str
+    type: str | None = None
 
-function extractErrorMessage(
-  errorData: ApiErrorResponse | null,
-  fallback: string
-): string {
-  if (!errorData) return fallback;
 
-  if (typeof errorData.detail === "string" && errorData.detail.trim()) {
-    return errorData.detail;
-  }
+class ApiErrorResponse(BaseModel):
+    detail: str | list[ValidationErrorItem] | None = None
+    message: str | None = None
+    error: str | None = None
 
-  if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
-    return errorData.detail
-      .map((err) => {
-        const path = Array.isArray(err.loc)
-          ? err.loc.filter((l) => String(l) !== "body").join(".")
-          : "";
-        return path ? `${path}: ${err.msg}` : err.msg;
-      })
-      .join(" | ");
-  }
 
-  if (typeof errorData.message === "string" && errorData.message.trim()) {
-    return errorData.message;
-  }
+class ApiError(Exception):
+    def __init__(
+        self,
+        message: str,
+        status: int,
+        status_text: str = "",
+        data: ApiErrorResponse | None = None,
+    ):
+        super().__init__(message)
+        self.status = status
+        self.status_text = status_text
+        self.data = data
 
-  if (typeof errorData.error === "string" && errorData.error.trim()) {
-    return errorData.error;
-  }
 
-  return fallback;
-}
+class AuditRequest(BaseModel):
+    url: HttpUrl
 
-async function parseJsonSafely<T>(response: Response): Promise<T | null> {
-  try {
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
-}
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
-}
+class AuditRequestOptions(BaseModel):
+    timeout_seconds: float = Field(
+        default=DEFAULT_TIMEOUT_SECONDS,
+        gt=0,
+    )
 
-function getReasonName(reason: unknown): string | undefined {
-  if (reason instanceof DOMException) return reason.name;
-  if (reason instanceof Error) return reason.name;
-  return undefined;
-}
 
-/**
- * Creates a timeout signal using AbortController (compatible everywhere),
- * and returns a cleanup function to clear the timer.
- */
-function createTimeoutSignal(timeoutMs: number): {
-  signal: AbortSignal;
-  cleanup: () => void;
-} {
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    const reason =
-      typeof DOMException !== "undefined"
-        ? new DOMException("The operation timed out.", "TimeoutError")
-        : new Error("The operation timed out.");
-    controller.abort(reason);
-  }, timeoutMs);
+def extract_error_message(
+    error_data: dict[str, Any] | None,
+    fallback: str,
+) -> str:
+    if not error_data:
+        return fallback
 
-  return {
-    signal: controller.signal,
-    cleanup: () => clearTimeout(timer),
-  };
-}
+    detail = error_data.get("detail")
 
-function combineSignals(
-  signals: (AbortSignal | undefined)[]
-): { signal: AbortSignal; cleanup: () => void } {
-  const activeSignals = signals.filter(
-    (s): s is AbortSignal => typeof s !== "undefined"
-  );
+    if isinstance(detail, str) and detail.strip():
+        return detail
 
-  if (activeSignals.length === 0) {
-    return { signal: new AbortController().signal, cleanup: () => {} };
-  }
+    if isinstance(detail, list) and detail:
+        messages = []
 
-  if (typeof AbortSignal.any === "function") {
-    return { signal: AbortSignal.any(activeSignals), cleanup: () => {} };
-  }
+        for error in detail:
+            if not isinstance(error, dict):
+                continue
 
-  const controller = new AbortController();
-  const handlers: { signal: AbortSignal; handler: () => void }[] = [];
+            location = error.get("loc", [])
+            message = error.get("msg", "Unknown validation error")
 
-  for (const signal of activeSignals) {
-    if (signal.aborted) {
-      controller.abort(signal.reason);
-      return { signal: controller.signal, cleanup: () => {} };
-    }
-    const handler = () => {
-      controller.abort(signal.reason);
-      cleanup();
-    };
-    handlers.push({ signal, handler });
-    signal.addEventListener("abort", handler, { once: true });
-  }
+            path = ".".join(
+                str(item)
+                for item in location
+                if str(item) != "body"
+            )
 
-  function cleanup() {
-    for (const { signal, handler } of handlers) {
-      signal.removeEventListener("abort", handler);
-    }
-  }
+            messages.append(
+                f"{path}: {message}" if path else message
+            )
 
-  return { signal: controller.signal, cleanup };
-}
+        if messages:
+            return " | ".join(messages)
 
-export interface AuditRequestOptions {
-  signal?: AbortSignal;
-  timeoutMs?: number;
-}
+    message = error_data.get("message")
 
-export const performAudit = async (
-  url: string,
-  options?: AuditRequestOptions
-): Promise<AuditResponse> => {
-  const trimmedUrl = url?.trim() ?? "";
+    if isinstance(message, str) and message.strip():
+        return message
 
-  if (!trimmedUrl) {
-    throw new Error("آدرس سایت نمی‌تواند خالی باشد.");
-  }
+    error = error_data.get("error")
 
-  try {
-    new URL(trimmedUrl);
-  } catch {
-    throw new Error("آدرس واردشده یک URL معتبر نیست.");
-  }
+    if isinstance(error, str) and error.strip():
+        return error
 
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    return fallback
 
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new Error("مهلت زمانی (timeoutMs) باید عددی مثبت باشد.");
-  }
 
-  const { signal: timeoutSignal, cleanup: clearTimeoutTimer } =
-    createTimeoutSignal(timeoutMs);
+async def perform_audit(
+    url: str,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
 
-  const { signal: combinedSignal, cleanup: cleanupCombined } =
-    combineSignals([options?.signal, timeoutSignal]);
+    trimmed_url = url.strip()
 
-  try {
-    const response = await fetch(AUDIT_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({ url: trimmedUrl }),
-      signal: combinedSignal,
-    });
+    if not trimmed_url:
+        raise ValueError("Website URL cannot be empty.")
 
-    if (!response.ok) {
-      const errorData = await parseJsonSafely<ApiErrorResponse>(response);
-      const fallbackMessage = response.statusText
-        ? `خطای سرور: ${response.status} ${response.statusText}`
-        : `خطای سرور: ${response.status}`;
-      const errorMessage = extractErrorMessage(errorData, fallbackMessage);
+    try:
+        validated_request = AuditRequest(url=trimmed_url)
+    except Exception as exc:
+        raise ValueError("The provided URL is invalid.") from exc
 
-      throw new ApiError({
-        message: errorMessage,
-        status: response.status,
-        statusText: response.statusText,
-        data: errorData,
-      });
-    }
+    if timeout_seconds <= 0:
+        raise ValueError("Timeout must be a positive number.")
 
-    const data = await parseJsonSafely<AuditResponse>(response);
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout_seconds,
+            follow_redirects=True,
+        ) as client:
 
-    if (!data) {
-      throw new Error("پاسخ دریافتی از سرور معتبر یا در قالب JSON نیست.");
-    }
+            response = await client.post(
+                AUDIT_ENDPOINT,
+                json={"url": str(validated_request.url)},
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+            )
 
-    return data;
-  } catch (error: unknown) {
-    const userAborted = options?.signal?.aborted === true;
-    const timeoutAborted =
-      timeoutSignal.aborted ||
-      getReasonName(combinedSignal.reason) === "TimeoutError";
+            try:
+                response_data = response.json()
+            except ValueError:
+                response_data = None
 
-    // User cancellation takes precedence and must be propagated as-is.
-    if (userAborted) {
-      if (isAbortError(error)) throw error;
-      if (error instanceof ApiError) throw error;
-      throw new DOMException("The operation was aborted.", "AbortError");
-    }
+            if not response.is_success:
+                fallback = (
+                    f"Server error: {response.status_code} "
+                    f"{response.reason_phrase}"
+                )
 
-    if (timeoutAborted) {
-      throw new Error(
-        `مهلت پردازش به پایان رسید (بیش از ${timeoutMs / 1000} ثانیه). سرور یا دامنه مقصد پاسخگو نیست.`
-      );
-    }
+                error_message = extract_error_message(
+                    response_data,
+                    fallback,
+                )
 
-    if (isAbortError(error)) {
-      throw error;
-    }
+                raise ApiError(
+                    message=error_message,
+                    status=response.status_code,
+                    status_text=response.reason_phrase,
+                    data=(
+                        ApiErrorResponse.model_validate(response_data)
+                        if isinstance(response_data, dict)
+                        else None
+                    ),
+                )
 
-    if (error instanceof ApiError) {
-      throw error;
-    }
+            if not isinstance(response_data, dict):
+                raise ValueError(
+                    "The server response is not valid JSON."
+                )
 
-    if (error instanceof TypeError) {
-      throw new Error(
-        "عدم برقراری ارتباط با سرور بک‌اند. وضعیت سرویس FastAPI و تنظیمات CORS را بررسی کنید."
-      );
-    }
+            return response_data
 
-    throw error;
-  } finally {
-    cleanupCombined();
-    clearTimeoutTimer();
-  }
-};
+    except httpx.TimeoutException as exc:
+        raise TimeoutError(
+            f"Audit timed out after {timeout_seconds} seconds."
+        ) from exc
+
+    except httpx.RequestError as exc:
+        raise ConnectionError(
+            "Could not connect to the FastAPI backend. "
+            "Check the backend service and network configuration."
+        ) from exc
