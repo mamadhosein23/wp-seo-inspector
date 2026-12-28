@@ -1,141 +1,146 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { AuditResponse, CheckItem } from "@/types/audit";
 
-export const AUDIT_STEPS = [
-  "INIT",
-  "FETCHED",
-  "RULE_EVALUATED",
-  "COMPLETE",
-] as const;
+import asyncio
+import json
+import logging
+from typing import Any, AsyncGenerator
 
-export type AuditStep = (typeof AUDIT_STEPS)[number];
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import HttpUrl, ValidationError
 
-export interface AuditEvent {
-  step: AuditStep;
-  message?: string;
-  score?: number;
-  data?: AuditResponse | null;
-  results?: CheckItem[];
-}
+router = APIRouter()
+logger = logging.getLogger(__name__)
 
-interface UseAuditStreamReturn {
-  startAudit: (targetUrl: string) => void;
-  stopAudit: () => void;
-  events: AuditEvent[];
-  isRunning: boolean;
-  finalScore: number | null;
-  result: AuditResponse | null;
-  error: string | null;
-}
 
-const STREAM_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "";
+AUDIT_STEPS = [
+    "INIT",
+    "FETCHED",
+    "RULE_EVALUATED",
+    "COMPLETE",
+]
 
-function parseEvent(raw: string): AuditEvent | null {
-  try {
-    const parsed = JSON.parse(raw) as AuditEvent;
-    if (!parsed || typeof parsed !== "object" || !("step" in parsed)) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
 
-export function useAuditStream(): UseAuditStreamReturn {
-  const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [isRunning, setIsRunning] = useState(false);
-  const [finalScore, setFinalScore] = useState<number | null>(null);
-  const [result, setResult] = useState<AuditResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+def create_sse_event(
+    step: str,
+    message: str | None = None,
+    score: float | None = None,
+    data: dict[str, Any] | None = None,
+    results: list[dict[str, Any]] | None = None,
+) -> str:
+    payload: dict[str, Any] = {"step": step}
 
-  const esRef = useRef<EventSource | null>(null);
-  const completedRef = useRef(false);
+    if message is not None:
+        payload["message"] = message
 
-  const closeStream = useCallback(() => {
-    esRef.current?.close();
-    esRef.current = null;
-  }, []);
+    if score is not None:
+        payload["score"] = score
 
-  const stopAudit = useCallback(() => {
-    closeStream();
-    setIsRunning(false);
-  }, [closeStream]);
+    if data is not None:
+        payload["data"] = data
 
-  const startAudit = useCallback(
-    (targetUrl: string) => {
-      const trimmedUrl = targetUrl.trim();
-      if (!trimmedUrl) {
-        setError("آدرس سایت نمی‌تواند خالی باشد.");
-        return;
-      }
+    if results is not None:
+        payload["results"] = results
 
-      try {
-        new URL(trimmedUrl);
-      } catch {
-        setError("آدرس واردشده یک URL معتبر نیست.");
-        return;
-      }
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-      // Close previous stream before starting a new one.
-      closeStream();
-      completedRef.current = false;
 
-      setIsRunning(true);
-      setEvents([]);
-      setFinalScore(null);
-      setResult(null);
-      setError(null);
+async def audit_event_generator(
+    target_url: str,
+    request: Request,
+) -> AsyncGenerator[str, None]:
 
-      const endpoint = `${STREAM_BASE_URL}/api/v1/audit/stream?url=${encodeURIComponent(trimmedUrl)}`;
-      const es = new EventSource(endpoint);
-      esRef.current = es;
+    try:
+        yield create_sse_event(
+            step="INIT",
+            message="SEO audit initialized.",
+        )
 
-      es.onmessage = (event: MessageEvent<string>) => {
-        if (completedRef.current) return;
+        if await request.is_disconnected():
+            return
 
-        const payload = parseEvent(event.data);
-        if (!payload) return;
+        # Replace this section with your actual audit engine.
+        audit_result = await run_audit_engine(target_url)
 
-        setEvents((prev) => [...prev, payload]);
+        if await request.is_disconnected():
+            return
 
-        if (payload.step === "COMPLETE") {
-          completedRef.current = true;
-          setFinalScore(typeof payload.score === "number" ? payload.score : null);
-          if (payload.data) setResult(payload.data);
-          closeStream();
-          setIsRunning(false);
-        }
-      };
+        yield create_sse_event(
+            step="FETCHED",
+            message="Website data fetched successfully.",
+        )
 
-      es.onerror = () => {
-        // EventSource auto-reconnects on transient errors; only treat as fatal
-        // when the connection is permanently closed.
-        if (es.readyState === EventSource.CLOSED && !completedRef.current) {
-          closeStream();
-          setIsRunning(false);
-          setError("ارتباط با سرور قطع شد. دوباره تلاش کنید.");
-        }
-      };
-    },
-    [closeStream]
-  );
+        if await request.is_disconnected():
+            return
 
-  // Cleanup on unmount.
-  useEffect(() => {
-    return () => {
-      closeStream();
-    };
-  }, [closeStream]);
+        checks = audit_result.get("checks", [])
 
-  return {
-    startAudit,
-    stopAudit,
-    events,
-    isRunning,
-    finalScore,
-    result,
-    error,
-  };
-}
+        yield create_sse_event(
+            step="RULE_EVALUATED",
+            message="SEO rules evaluated successfully.",
+            results=checks,
+        )
+
+        if await request.is_disconnected():
+            return
+
+        score = audit_result.get("score", 0)
+
+        yield create_sse_event(
+            step="COMPLETE",
+            message="SEO audit completed successfully.",
+            score=score,
+            data=audit_result,
+            results=checks,
+        )
+
+    except asyncio.CancelledError:
+        raise
+
+    except Exception:
+        logger.exception("SEO audit stream failed.")
+
+        yield create_sse_event(
+            step="ERROR",
+            message="An unexpected error occurred during the SEO audit.",
+        )
+
+
+@router.get("/api/v1/audit/stream")
+async def stream_audit(
+    request: Request,
+    url: str = Query(...),
+):
+    try:
+        validated_url = HttpUrl(url)
+    except ValidationError:
+        return StreamingResponse(
+            iter([
+                create_sse_event(
+                    step="ERROR",
+                    message="Invalid website URL.",
+                )
+            ]),
+            media_type="text/event-stream",
+        )
+
+    return StreamingResponse(
+        audit_event_generator(str(validated_url), request),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def run_audit_engine(
+    target_url: str,
+) -> dict[str, Any]:
+    """
+    Connect this function to your existing SEO audit engine.
+    """
+
+    raise NotImplementedError(
+        "Connect run_audit_engine to your SEO audit implementation."
+    )
