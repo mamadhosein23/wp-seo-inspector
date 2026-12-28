@@ -1,6 +1,16 @@
-export const CHECK_STATUSES = ["success", "warning", "error", "info"] as const;
+
+export const CHECK_STATUSES = [
+  "success",
+  "warning",
+  "error",
+  "info",
+] as const;
+
 export type CheckStatus = (typeof CHECK_STATUSES)[number];
-// اجازه‌ی وضعیت سفارشی از بک‌اند، همراه با autocomplete برای مقادیر شناخته‌شده
+
+/**
+ * Supports known check statuses while allowing custom backend values.
+ */
 export type AnyCheckStatus = CheckStatus | (string & {});
 
 export const CHECK_CATEGORIES = [
@@ -11,13 +21,18 @@ export const CHECK_CATEGORIES = [
   "schema",
   "security",
 ] as const;
+
 export type CheckCategory = (typeof CHECK_CATEGORIES)[number];
+
+/**
+ * Supports known check categories while allowing custom backend values.
+ */
 export type AnyCheckCategory = CheckCategory | (string & {});
 
 export type Nullable<T> = T | null;
 
 /**
- * Standard audit check keys with autocomplete support for arbitrary custom keys.
+ * Standard audit check keys with autocomplete support for custom keys.
  */
 export type KnownAuditCheckKey =
   | "http_status"
@@ -41,7 +56,9 @@ export type KnownAuditCheckKey =
 
 export type AuditCheckKey = KnownAuditCheckKey | (string & {});
 
-/** Recursive JSON-compatible value (matches what JSON.parse / FastAPI actually return). */
+/**
+ * Recursive JSON-compatible value matching JSON.parse and FastAPI responses.
+ */
 export type JsonValue =
   | string
   | number
@@ -53,7 +70,8 @@ export type JsonValue =
 export type SeoCheckValue = JsonValue;
 
 /**
- * Individual audit check representation matching FastAPI Pydantic schema and UI contract.
+ * Represents an individual SEO audit check.
+ * Matches the FastAPI Pydantic schema and frontend UI contract.
  */
 export interface CheckItem {
   id: string;
@@ -68,8 +86,7 @@ export interface CheckItem {
 }
 
 /**
- * Open Graph metadata container.
- * `type` reserves `type` as a property name is legal in TS interfaces.
+ * Contains Open Graph metadata extracted from the audited page.
  */
 export interface OpenGraphData {
   title?: Nullable<string>;
@@ -82,7 +99,7 @@ export interface OpenGraphData {
 }
 
 /**
- * Summary metrics of checks grouped by resolution status.
+ * Contains aggregated audit results grouped by status.
  */
 export interface AuditSummary {
   total: number;
@@ -93,43 +110,45 @@ export interface AuditSummary {
 }
 
 /**
- * Complete audit report payload returned by the FastAPI engine.
+ * Represents the complete SEO audit response returned by FastAPI.
  */
 export interface AuditResponse {
   id: string;
   url: string;
   final_url: string;
-  /** ISO 8601 string, e.g. "2026-12-28T12:00:00Z" */
+
+  /** ISO 8601 timestamp, e.g. "2026-12-28T12:00:00Z". */
   audit_timestamp: string;
-  /** Normalized range: 0 - 100 */
+
+  /** Normalized SEO score ranging from 0 to 100. */
   score: number;
 
-  // Server & HTTP transport
+  // Server and HTTP transport
   http_status_code: number;
   response_time_ms: number;
   content_type: string;
   server_header?: Nullable<string>;
 
-  // Metadata & indexing directives
+  // Metadata and indexing directives
   title: Nullable<string>;
   meta_description: Nullable<string>;
   canonical: Nullable<string>;
   robots_meta: Nullable<string>;
 
-  // Document hierarchy & content metrics
+  // Document hierarchy and content metrics
   h1_count: number;
   h2_count: number;
   word_count: number;
 
-  // Asset validation
+  // Image and asset validation
   total_images: number;
   images_without_alt: number;
 
-  // Link profiling
+  // Internal and external link profiling
   internal_links: number;
   external_links: number;
 
-  // Technical, schema & CMS footprint
+  // Technical SEO, structured data, and CMS information
   has_open_graph: boolean;
   open_graph_data?: Nullable<OpenGraphData>;
   has_structured_data: boolean;
@@ -137,20 +156,27 @@ export interface AuditResponse {
   is_wordpress: boolean;
   wp_version?: Nullable<string>;
 
-  // Evaluated check collection
+  // Evaluated SEO checks
   checks: CheckItem[];
 
-  /** Optional on older payloads; present when backend includes summary. */
+  /** Optional summary for backward compatibility with older API responses. */
   summary?: Nullable<AuditSummary>;
 }
 
-// Backward compatibility aliases
+/**
+ * Backward-compatible type aliases.
+ */
 export type CheckResult = CheckItem;
 export type AuditReport = AuditResponse;
 
-// Type guards (handy for narrowing the loose string unions at runtime)
-export const isCheckStatus = (v: string): v is CheckStatus =>
-  (CHECK_STATUSES as readonly string[]).includes(v);
+/**
+ * Checks whether a value is a supported built-in check status.
+ */
+export const isCheckStatus = (value: string): value is CheckStatus =>
+  (CHECK_STATUSES as readonly string[]).includes(value);
 
-export const isCheckCategory = (v: string): v is CheckCategory =>
-  (CHECK_CATEGORIES as readonly string[]).includes(v);
+/**
+ * Checks whether a value is a supported built-in check category.
+ */
+export const isCheckCategory = (value: string): value is CheckCategory =>
+  (CHECK_CATEGORIES as readonly string[]).includes(value);
